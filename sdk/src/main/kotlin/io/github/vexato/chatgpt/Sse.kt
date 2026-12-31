@@ -29,6 +29,21 @@ private val KNOWN_EVENTS =
     setOf(EVENT_ERROR, EVENT_TEXT_DELTA, EVENT_COMPLETED, EVENT_FAILED, EVENT_INCOMPLETE)
 
 private val LINE_TERMINATORS = "\r\n".encodeUtf8()
+private val SSE_PREFIXES = listOf("data:", "event:", "id:", "retry:", ":").map { it.encodeUtf8() }
+
+internal fun badStream(reason: String): Nothing =
+    throw ChatGPTException(
+        ErrorKind.SerializationError,
+        networkStep = NetworkStep.Response,
+        networkReason = reason,
+    )
+
+/** A gateway can omit or relabel the media type. Only accept recognizable SSE framing. */
+internal fun hasEventFraming(source: BufferedSource): Boolean {
+    val offset = if (source.rangeEquals(0, UTF8_BOM)) UTF8_BOM.size.toLong() else 0L
+    return SSE_PREFIXES.any { source.rangeEquals(offset, it) }
+}
+
 private val UTF8_BOM = byteArrayOf(0xEF.toByte(), 0xBB.toByte(), 0xBF.toByte()).toByteString()
 
 internal fun readEvents(source: BufferedSource, emit: (ResponseEvent) -> Unit) {
@@ -131,7 +146,7 @@ private fun dispatchEvent(
             rawEventName
         }
 
-    if (eventName == null && payload == DONE_SENTINEL) {
+    if (payload.isBlank() || (eventName == null && payload.trim() == DONE_SENTINEL)) {
         return false
     }
 
@@ -142,12 +157,12 @@ private fun dispatchEvent(
     val obj = parseJsonObject(payload)
     val jsonType = obj.optionalString("type")
 
-    if (eventName == EVENT_ERROR) {
+    if (eventName == EVENT_ERROR || (jsonType == null && obj.objectOrNull("error") != null)) {
         throw serviceError(UNKNOWN_HTTP_STATUS, extractErrorCode(obj))
     }
 
     if (eventName != null && jsonType != null && jsonType != eventName) {
-        throw ChatGPTException(ErrorKind.SerializationError)
+        badStream("SSE type mismatch")
     }
 
     return when (jsonType ?: eventName) {
@@ -179,11 +194,11 @@ private fun parseJsonObject(payload: String): JsonObject {
         try {
             Json.parseToJsonElement(payload)
         } catch (_: SerializationException) {
-            throw ChatGPTException(ErrorKind.SerializationError)
+            badStream("SSE JSON")
         } catch (_: IllegalArgumentException) {
-            throw ChatGPTException(ErrorKind.SerializationError)
+            badStream("SSE JSON")
         }
-    return element as? JsonObject ?: throw ChatGPTException(ErrorKind.SerializationError)
+    return element as? JsonObject ?: badStream("SSE object")
 }
 
 private fun extractErrorCode(obj: JsonObject): String? =
@@ -195,7 +210,7 @@ private fun JsonObject.optionalString(key: String): String? {
     val element = this[key] ?: return null
     if (element is JsonNull) return null
     if (element !is JsonPrimitive || !element.isString) {
-        throw ChatGPTException(ErrorKind.SerializationError)
+        badStream("SSE type")
     }
     return element.content
 }
@@ -207,9 +222,9 @@ private fun JsonObject.nonBlankStringOrNull(key: String): String? {
 }
 
 private fun JsonObject.requireString(key: String): String {
-    val element = this[key] ?: throw ChatGPTException(ErrorKind.SerializationError)
+    val element = this[key] ?: badStream("Missing text delta")
     if (element !is JsonPrimitive || !element.isString) {
-        throw ChatGPTException(ErrorKind.SerializationError)
+        badStream("Invalid text delta")
     }
     return element.content
 }

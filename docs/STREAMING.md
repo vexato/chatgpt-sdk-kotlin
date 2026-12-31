@@ -29,6 +29,12 @@ multiline data, UTF-8 fragments and optional initial BOM are handled. Limits are
 per line and 4 MiB per event. Regular JSON bodies are limited to 2 MiB. The aggregate
 answer grows with output size. Prefer streaming when displaying large results.
 
+The transport matches `text/event-stream` case-insensitively. If the media type is
+missing or different, it checks for an initial SSE field or comment after an optional
+UTF-8 BOM. It still requires `response.completed`. JSON error envelopes can identify
+a service failure. A regular JSON answer cannot complete the stream. For a format
+failure, report only the SDK's `networkStep` and `networkReason` when available.
+
 | Error or recovery | Application action |
 |---|---|
 | AuthorizationDenied, AuthenticationCancelled | Restore idle controls. Let the user decide whether to restart. |

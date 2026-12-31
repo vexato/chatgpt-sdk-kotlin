@@ -150,7 +150,23 @@ internal class Transport(
                     is ChatGPTException -> throw e
                     is IOException -> throw networkFailure(step, e)
                     is InterruptedException -> throw CancellationException()
-                    else -> malformed()
+                    is kotlinx.serialization.SerializationException ->
+                        throw ChatGPTException(
+                            ErrorKind.SerializationError,
+                            networkStep = step,
+                            networkReason = "JSON",
+                        )
+                    else ->
+                        throw ChatGPTException(
+                            ErrorKind.UnknownError,
+                            networkStep = step,
+                            networkReason =
+                                when (e) {
+                                    is IllegalArgumentException -> "Invalid argument"
+                                    is IllegalStateException -> "Invalid state"
+                                    else -> "Transport"
+                                },
+                        )
                 }
             } finally {
                 watcher.cancel()
@@ -264,13 +280,17 @@ internal class Transport(
                 .post(SingleUse(body))
                 .build()
         call(NetworkStep.Response, request) { response ->
-            if (
-                response.header("Content-Type")?.substringBefore(';')?.trim() != "text/event-stream"
-            )
-                malformed()
-            readEvents(response.body?.source() ?: malformed()) {
-                if (trySendBlocking(it).isFailure) throw CancellationException()
+            val source = response.body?.source() ?: badStream("No body")
+            val media = response.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+            if (media != "text/event-stream" && !hasEventFraming(source)) {
+                if (media == "application/json" || media?.endsWith("+json") == true) {
+                    val error = response.json()["error"] as? JsonObject
+                    if (error != null) throw serviceError(0, error.string("code"))
+                    badStream("JSON instead of SSE")
+                }
+                badStream(if (media == null) "No content type" else "Not SSE")
             }
+            readEvents(source) { if (trySendBlocking(it).isFailure) throw CancellationException() }
         }
     }
 }

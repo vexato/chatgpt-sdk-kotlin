@@ -67,6 +67,75 @@ class TransportTest {
     }
 
     @Test
+    fun acceptsActualSseWithMixedCaseOrRelabeledMediaType() = runBlocking {
+        val text =
+            "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ok\"}\n\ndata: {\"type\":\"response.completed\"}\n\n"
+        for (type in
+            listOf(
+                "Text/Event-Stream; charset=utf-8",
+                "application/octet-stream",
+                "application/json",
+                null,
+            )) {
+            val reply = MockResponse().setChunkedBody(text, 1)
+            if (type != null) reply.setHeader("Content-Type", type)
+            server.enqueue(reply)
+            assertEquals(
+                listOf(ResponseEvent.TextDelta("ok"), ResponseEvent.Completed),
+                http.stream("x", "one", "hi", null).toList(),
+            )
+        }
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun missingOrIncorrectMediaTypeDoesNotTurnOtherBodiesIntoStreams() = runBlocking {
+        server.enqueue(response(body = "<html>private</html>"))
+        server.enqueue(response(body = "{}").setHeader("Content-Type", "application/json"))
+        for (reason in listOf("No content type", "JSON instead of SSE")) {
+            val error = failure { http.stream("x", "one", "hi", null).toList() }
+            assertEquals(ErrorKind.SerializationError, error.kind)
+            assertEquals(NetworkStep.Response, error.networkStep)
+            assertEquals(reason, error.networkReason)
+        }
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun recognizesBomAndErrorEnvelopeWithoutAnEventName() = runBlocking {
+        val body =
+            "\uFEFF: ready\n\ndata:  \n\ndata: {\"error\":{\"code\":\"model_not_found\"}}\n\n"
+        server.enqueue(MockResponse().setChunkedBody(body, 1))
+        val error = failure { http.stream("x", "one", "hi", null).toList() }
+        assertEquals(ErrorKind.ModelUnavailable, error.kind)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun jsonErrorIsNotReportedAsAnAnswerOrReplayed() = runBlocking {
+        server.enqueue(
+            response(
+                    body =
+                        """{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"private"}}"""
+                )
+                .setHeader("Content-Type", "application/json")
+        )
+        val error = failure { http.stream("x", "one", "hi", null).toList() }
+        assertEquals(ErrorKind.UsageLimitExceeded, error.kind)
+        assertFalse(error.toString().contains("private"))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun invalidEventKeepsOnlySafeFailureStage() = runBlocking {
+        server.enqueue(events("data: {private\n\n"))
+        val error = failure { http.stream("x", "one", "hi", null).toList() }
+        assertEquals(NetworkStep.Response, error.networkStep)
+        assertEquals("SSE JSON", error.networkReason)
+        assertNull(error.cause)
+    }
+
+    @Test
     fun mapsStatusesAndSanitizesBodies() = runBlocking {
         mapOf(
                 400 to ErrorKind.InvalidRequest,
