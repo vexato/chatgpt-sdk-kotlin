@@ -64,8 +64,15 @@ public interface AuthClient {
     /** Load the active session and renew near expiry, if possible. */
     public suspend fun restore(): Session?
 
-    /** Launch a new registration or reauthorize [account] via a Custom Tab. */
-    public suspend fun signIn(activity: Activity, account: Account? = null): Session
+    /**
+     * Launch a new registration or reauthorize [account] via a Custom Tab. Set [requestConsent]
+     * only after the user explicitly asks to review permissions.
+     */
+    public suspend fun signIn(
+        activity: Activity,
+        account: Account? = null,
+        requestConsent: Boolean = false,
+    ): Session
 
     /** Clear active credentials. False means remote revocation could not be confirmed. */
     public suspend fun signOut(): Boolean

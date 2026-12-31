@@ -41,6 +41,7 @@ internal class Records(
     val registrations: List<Registration> = emptyList(),
     val active: String? = null,
     val tokens: Credentials? = null,
+    val pendingIdentity: String? = null,
 ) {
     fun selected() = registrations.singleOrNull { it.id == active }
 
@@ -65,12 +66,19 @@ internal class Attempt {
     val nonce = fresh()
     val verifier = fresh()
 
-    fun url(app: String, host: String, redirect: String, client: String?): String =
+    fun url(
+        app: String,
+        host: String,
+        redirect: String,
+        client: String?,
+        requestConsent: Boolean = false,
+    ): String =
         "$ORIGIN/api/accounts/authorize"
             .toHttpUrl()
             .newBuilder()
             .apply {
                 addQueryParameter("response_type", "code")
+                if (requestConsent) addQueryParameter("prompt", "consent")
                 addQueryParameter("client_id", client ?: "dynamic_agent_client")
                 if (client == null) addQueryParameter("agent_name_hint", app)
                 addQueryParameter("ext_agent_host_id", host)
@@ -97,14 +105,23 @@ internal fun JsonObject.credentials(now: Long, previous: Credentials? = null): C
     if ("openid" !in scopes || (previous != null && !previous.scopes.containsAll(scopes)))
         throw ChatGPTException(ErrorKind.InvalidSession)
     val expires =
-        (get("expires_in") as? JsonPrimitive)?.longOrNull?.takeIf { it in 1..86400 } ?: malformed()
+        (get("expires_in") as? JsonPrimitive)
+            ?.takeUnless { it.isString }
+            ?.longOrNull
+            ?.takeIf { it in 1..86400 } ?: malformed()
     val access =
         string("access_token")?.takeIf { it.isNotBlank() && it.all { c -> c.code in 33..126 } }
             ?: malformed()
     if (!string("token_type").equals("Bearer", true)) malformed()
     val refresh = string("refresh_token")?.takeIf { it.isNotBlank() }
     if ("offline_access" in scopes && refresh == null) malformed()
-    val earliest = (get("earliest_refresh_at") as? JsonPrimitive)?.longOrNull ?: 0L
+    val earliest =
+        if ("earliest_refresh_at" in this) {
+            (get("earliest_refresh_at") as? JsonPrimitive)
+                ?.takeUnless { it.isString }
+                ?.longOrNull
+                ?.takeIf { it >= 0 } ?: malformed()
+        } else 0L
     return Credentials(access, refresh, now + expires, scopes, earliest)
 }
 
@@ -118,11 +135,20 @@ internal class OAuth(
         selected: Registration?,
         launch: suspend (String) -> Unit,
         save: (Records) -> Unit,
+        requestConsent: Boolean,
     ): Records {
         val attempt = Attempt()
         val (redirect, grant) =
             Callback().use { listener ->
-                launch(attempt.url(config.appName, data.host, listener.redirect, selected?.client))
+                launch(
+                    attempt.url(
+                        config.appName,
+                        data.host,
+                        listener.redirect,
+                        selected?.client,
+                        requestConsent,
+                    )
+                )
                 listener.redirect to
                     (withTimeoutOrNull(config.signInSeconds * 1000) {
                         listener.await(attempt.state, selected?.client)
@@ -158,7 +184,16 @@ internal class OAuth(
         return data.update(registration.copy(subject = sub), tokens)
     }
 
-    suspend fun refresh(data: Records): Records {
+    private suspend fun validateRotation(data: Records): Records {
+        val pending = data.pendingIdentity ?: return data
+        val registration = data.selected() ?: malformed()
+        val sub = verifyIdentity(pending, http.keys(), registration.client, null, now())
+        if (registration.subject != sub) throw ChatGPTException(ErrorKind.InvalidSession)
+        return data.update(registration, data.tokens)
+    }
+
+    suspend fun refresh(stored: Records, save: (Records) -> Unit): Records {
+        val data = validateRotation(stored)
         val registration = data.selected() ?: return data
         val old = data.tokens ?: malformed()
         val time = now()
@@ -167,28 +202,35 @@ internal class OAuth(
                 (time < old.expires && (old.refresh == null || time < old.earliest))
         )
             return data
-        if (old.refresh == null || time < old.earliest)
-            throw ChatGPTException(ErrorKind.SessionExpired)
-        val response =
-            http.exchange(
-                mapOf(
-                    "client_id" to registration.client,
-                    "grant_type" to "refresh_token",
-                    "refresh_token" to old.refresh,
-                )
+        if (old.refresh == null) throw ChatGPTException(ErrorKind.SessionExpired)
+        if (time < old.earliest)
+            throw ChatGPTException(
+                ErrorKind.RateLimitExceeded,
+                retryAfterSeconds = old.earliest - time,
             )
-        val tokens = response.credentials(now(), old)
-        if ("id_token" in response) {
-            val sub =
-                verifyIdentity(
-                    response.string("id_token") ?: malformed(),
-                    http.keys(),
-                    registration.client,
-                    null,
-                    now(),
+        // A rotating credential is single-use. After an ambiguous interruption require
+        // new consent rather than replaying a possibly consumed refresh token.
+        save(Records(data.host, data.registrations))
+        val response =
+            try {
+                http.exchange(
+                    mapOf(
+                        "client_id" to registration.client,
+                        "grant_type" to "refresh_token",
+                        "refresh_token" to old.refresh,
+                    )
                 )
-            if (sub != registration.subject) throw ChatGPTException(ErrorKind.InvalidSession)
-        }
-        return data.update(registration, tokens)
+            } catch (e: ChatGPTException) {
+                if (e.kind == ErrorKind.RateLimitExceeded || e.kind == ErrorKind.ServerError)
+                    save(data)
+                throw e
+            }
+        val rotated = response.credentials(now(), old)
+        val pending =
+            if ("id_token" in response) response.string("id_token") ?: malformed() else null
+        val updated = Records(data.host, data.registrations, data.active, rotated, pending)
+        // Never expose or refresh a staged grant until the new identity matches.
+        save(updated)
+        return validateRotation(updated)
     }
 }

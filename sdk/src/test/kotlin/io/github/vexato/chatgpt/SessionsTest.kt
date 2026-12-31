@@ -36,6 +36,70 @@ class SessionsTest {
     private val scopes =
         setOf("openid", "resource.invoke", "chatgpt.tokens.use.direct", "offline_access")
 
+    @Test
+    fun priorProcessSessionCannotBeForgottenBeforeSignOut() = runBlocking {
+        seed(2000)
+        assertEquals(ErrorKind.Busy, failure { sessions.forgetAll() }.kind)
+        assertTrue(sessions.restore()!!.planEnabled)
+    }
+
+    @Test
+    fun stagedIdentityIsNeverUsedOrRotatedDuringKeyOutage() = runBlocking {
+        seed()
+        server.enqueue(
+            MockResponse()
+                .setBody(
+                    """{"access_token":"trial","refresh_token":"new","expires_in":3600,"token_type":"Bearer","id_token":"unchecked"}"""
+                )
+        )
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(503)) }
+        repeat(2) { assertEquals(ErrorKind.ServerError, failure { sessions.restore() }.kind) }
+        val record = Json.decodeFromString<Records>(vault.data!!)
+        assertEquals("new", record.tokens?.refresh)
+        assertEquals("unchecked", record.pendingIdentity)
+        assertEquals(TOKEN, server.takeRequest().path)
+        repeat(2) { assertEquals("/.well-known/openid-configuration", server.takeRequest().path) }
+        assertFalse(sessions.isAuthenticated())
+    }
+
+    @Test
+    fun interruptionNeverReusesAnAmbiguousRotation() = runBlocking {
+        seed()
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val job = launch(Dispatchers.IO) { sessions.restore() }
+        assertNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS))
+        withTimeout(2000) { job.cancelAndJoin() }
+        assertNull(sessions.restore())
+        assertEquals(1, server.requestCount)
+        assertEquals(registration.account(), sessions.accounts().single())
+    }
+
+    @Test
+    fun signOutCancelsActiveCalls() = runBlocking {
+        seed(2000)
+        sessions.restore()
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val job = launch(Dispatchers.IO) { sessions.request { http.models(it) } }
+        assertNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS))
+        server.enqueue(discovery())
+        server.enqueue(MockResponse())
+        assertTrue(sessions.signOut())
+        withTimeout(2000) { job.join() }
+        assertTrue(job.isCancelled)
+    }
+
+    @Test
+    fun refreshWindowIsRespectedAfterExpiry() = runBlocking {
+        vault.write(
+            Json.encodeToString(
+                Records().update(registration, Credentials("old", "rotate", 900, scopes, 1100))
+            )
+        )
+        assertEquals(100L, failure { sessions.restore() }.retryAfterSeconds)
+        assertNotNull(Json.decodeFromString<Records>(vault.data!!).tokens)
+        assertEquals(0, server.requestCount)
+    }
+
     private fun seed(expiry: Long = 1010, grants: Set<String> = scopes) {
         vault.write(
             Json.encodeToString(

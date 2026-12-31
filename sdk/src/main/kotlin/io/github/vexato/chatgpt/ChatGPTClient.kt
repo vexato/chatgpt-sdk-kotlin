@@ -45,14 +45,16 @@ private constructor(
                 )
             val models =
                 object : ModelsClient {
-                    override suspend fun list() = http.models(sessions.access())
+                    override suspend fun list() = sessions.request { http.models(it) }
                 }
             val responses =
                 object : ResponsesClient {
                     override fun stream(model: String, input: String, instructions: String?) =
-                        flow {
+                        channelFlow {
                             validate(model, input)
-                            emitAll(http.stream(sessions.access(), model, input, instructions))
+                            sessions.request { token ->
+                                http.stream(token, model, input, instructions).collect { send(it) }
+                            }
                         }
                 }
             return ChatGPTClient(sessions, models, responses, sessions::close)
@@ -91,7 +93,8 @@ internal class Demo : AuthClient, ModelsClient, ResponsesClient {
         return (state.value as? AuthState.Authenticated)?.session
     }
 
-    override suspend fun signIn(activity: Activity, account: Account?) = connect()
+    override suspend fun signIn(activity: Activity, account: Account?, requestConsent: Boolean) =
+        connect()
 
     fun connect(): Session {
         val session = Session(account, false)

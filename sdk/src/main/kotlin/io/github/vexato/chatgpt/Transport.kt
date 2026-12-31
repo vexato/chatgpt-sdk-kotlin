@@ -5,13 +5,10 @@ import java.io.InterruptedIOException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.*
 import okhttp3.Call
 import okhttp3.FormBody
@@ -89,52 +86,55 @@ internal class Transport(
             .followSslRedirects(false)
             .build()
 
+    private val active = mutableSetOf<Call>()
+    @Volatile private var closed = false
+
     fun close() {
-        client.dispatcher.cancelAll()
+        synchronized(active) {
+            closed = true
+            active.forEach { it.cancel() }
+        }
         client.connectionPool.evictAll()
     }
 
     private suspend fun <T> call(request: Request, parse: (Response) -> T): T =
-        suspendCancellableCoroutine { continuation ->
+        withContext(Dispatchers.IO) {
             val call = client.newCall(request)
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(
-                object : okhttp3.Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        continuation.resumeWithException(
-                            ChatGPTException(
-                                if (e is InterruptedIOException) ErrorKind.TimeoutError
-                                else ErrorKind.NetworkError
-                            )
-                        )
-                    }
-
-                    override fun onResponse(call: Call, response: Response) {
-                        val result =
-                            try {
-                                response.use {
-                                    if (it.code != 200) throw it.failure()
-                                    parse(it)
-                                }
-                            } catch (e: CancellationException) {
-                                continuation.cancel(e)
-                                return
-                            } catch (e: ChatGPTException) {
-                                continuation.resumeWithException(e)
-                                return
-                            } catch (e: IOException) {
-                                onFailure(call, e)
-                                return
-                            } catch (_: Exception) {
-                                continuation.resumeWithException(
-                                    ChatGPTException(ErrorKind.SerializationError)
-                                )
-                                return
-                            }
-                        continuation.resume(result)
+            synchronized(active) {
+                if (closed) throw ChatGPTException(ErrorKind.Closed)
+                active.add(call)
+            }
+            val watcher =
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        call.cancel()
                     }
                 }
-            )
+            try {
+                runInterruptible {
+                    call.execute().use {
+                        if (it.code != 200) throw it.failure()
+                        parse(it)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                if (closed) throw ChatGPTException(ErrorKind.Closed)
+                when (e) {
+                    is ChatGPTException -> throw e
+                    is InterruptedIOException -> throw ChatGPTException(ErrorKind.TimeoutError)
+                    is IOException -> throw ChatGPTException(ErrorKind.NetworkError)
+                    is InterruptedException -> throw CancellationException()
+                    else -> malformed()
+                }
+            } finally {
+                watcher.cancel()
+                synchronized(active) { active.remove(call) }
+            }
         }
 
     suspend fun exchange(fields: Map<String, String>): JsonObject {

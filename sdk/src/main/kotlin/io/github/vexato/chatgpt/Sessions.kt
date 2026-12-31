@@ -22,6 +22,22 @@ internal class Sessions(
     private val oauth = OAuth(config, http, now)
     private val mutex = Mutex()
     private val lifetime = Job()
+    @Volatile private var generation = Job()
+
+    suspend fun <T> request(block: suspend (String) -> T): T = coroutineScope {
+        if (!lifetime.isActive) throw ChatGPTException(ErrorKind.Closed)
+        val owner = generation
+        val job = coroutineContext.job
+        val hook = owner.invokeOnCompletion { job.cancel() }
+        try {
+            val token = access()
+            ensureActive()
+            block(token)
+        } finally {
+            hook.dispose()
+        }
+    }
+
     private val mutable = MutableStateFlow<AuthState>(AuthState.Uninitialized)
     override val state = mutable.asStateFlow()
 
@@ -79,6 +95,8 @@ internal class Sessions(
                 throw e
             } catch (e: ChatGPTException) {
                 throw e
+            } catch (_: java.io.IOException) {
+                throw ChatGPTException(ErrorKind.StorageError)
             } catch (_: Exception) {
                 throw ChatGPTException(ErrorKind.UnknownError)
             } finally {
@@ -92,8 +110,16 @@ internal class Sessions(
         val records = load()
         val updated =
             try {
-                oauth.refresh(records)
+                oauth.refresh(records, ::save)
+            } catch (e: CancellationException) {
+                try {
+                    if (load().active == null) publish(null)
+                } catch (_: ChatGPTException) {
+                    publish(null)
+                }
+                throw e
             } catch (e: ChatGPTException) {
+                if (load().active == null) publish(null)
                 if (e.kind == ErrorKind.SessionExpired || e.kind == ErrorKind.InvalidSession) {
                     publish(null)
                     save(Records(records.host, records.registrations))
@@ -118,11 +144,18 @@ internal class Sessions(
         token.access
     }
 
-    override suspend fun signIn(activity: Activity, account: Account?): Session =
-        start(account, WeakReference(activity))
+    override suspend fun signIn(
+        activity: Activity,
+        account: Account?,
+        requestConsent: Boolean,
+    ): Session = start(account, WeakReference(activity), requestConsent)
 
-    private suspend fun start(account: Account?, activity: WeakReference<Activity>) =
-        authorize(account) { url ->
+    private suspend fun start(
+        account: Account?,
+        activity: WeakReference<Activity>,
+        requestConsent: Boolean,
+    ) =
+        authorize(account, requestConsent) { url ->
             withContext(Dispatchers.Main.immediate) {
                 val host =
                     activity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
@@ -138,24 +171,29 @@ internal class Sessions(
             }
         }
 
-    internal suspend fun authorize(account: Account?, launch: suspend (String) -> Unit): Session =
-        locked {
-            val data = load()
-            if (data.active != null) throw ChatGPTException(ErrorKind.Busy)
-            val selected =
-                account?.let { a ->
-                    data.registrations.singleOrNull { it.id == a.id }
-                        ?: throw ChatGPTException(ErrorKind.InvalidSession)
-                }
-            val result = oauth.authorize(data, selected, launch, ::save)
-            save(result)
-            publish(result.session()) ?: throw ChatGPTException(ErrorKind.InvalidSession)
-        }
+    internal suspend fun authorize(
+        account: Account?,
+        requestConsent: Boolean = false,
+        launch: suspend (String) -> Unit,
+    ): Session = locked {
+        val data = load()
+        if (data.active != null) throw ChatGPTException(ErrorKind.Busy)
+        val selected =
+            account?.let { a ->
+                data.registrations.singleOrNull { it.id == a.id }
+                    ?: throw ChatGPTException(ErrorKind.InvalidSession)
+            }
+        val result = oauth.authorize(data, selected, launch, ::save, requestConsent)
+        save(result)
+        publish(result.session()) ?: throw ChatGPTException(ErrorKind.InvalidSession)
+    }
 
     override suspend fun signOut(): Boolean = locked {
         val data = load()
         val registration = data.selected()
         val refresh = data.tokens?.refresh
+        generation.cancel()
+        generation = Job()
         publish(null)
         try {
             if (registration == null) return@locked true
@@ -190,7 +228,15 @@ internal class Sessions(
     }
 
     override suspend fun forgetAll(): Unit = locked {
-        if (state.value is AuthState.Authenticated) throw ChatGPTException(ErrorKind.Busy)
+        val saved =
+            try {
+                load()
+            } catch (e: ChatGPTException) {
+                if (e.kind != ErrorKind.StorageError) throw e
+                null // Explicit recovery for a corrupt or invalidated vault.
+            }
+        if (saved?.active != null || state.value is AuthState.Authenticated)
+            throw ChatGPTException(ErrorKind.Busy)
         storage { vault.clear() }
         publish(null)
         Unit
@@ -199,6 +245,7 @@ internal class Sessions(
     fun close() {
         mutable.value = AuthState.Closed
         lifetime.cancel()
+        generation.cancel()
         http.close()
     }
 }
