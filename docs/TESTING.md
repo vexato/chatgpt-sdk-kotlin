@@ -19,6 +19,15 @@ A signed local exchange tests the protocol contract only. The demo never opens
 the real browser. Android tests cover encrypted storage, tampering, key loss and
 sample UI behavior. Compiling test APKs does not run them.
 
+## Results on 2026-12-31
+
+* The SDK test APK passed 11 storage tests and two credential-free connectivity
+  checks on one OPPO Find X9 Ultra running Android 17. The sample UI instrumented
+  tests were built but were not run on the signed-in phone.
+* A manual live test on that device covered browser consent, returning to Orbit,
+  plan access, model listing, session restoration after an update and a short reply.
+  Multi-delta output, cancellation, refresh and revocation still need live testing.
+
 ## OPPO Find X9 Ultra or another Android 8+ device
 
 1. Enable developer options and USB debugging in ColorOS. Connect by data cable,

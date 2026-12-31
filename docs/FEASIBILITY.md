@@ -39,14 +39,19 @@ No guarantee of additional usage, model access or access to conversation history
 The public [discovery document](https://auth.openai.com/.well-known/openid-configuration)
 and signing keys were reachable from this workstation. The issuer, RS256 signing keys,
 JWKS and revocation URL matched the expected origin. This involved no user credentials.
-See [testing](TESTING.md) for the scope of local verification.
+On one OPPO Find X9 Ultra running Android 17, Orbit completed browser sign-in with
+the loopback callback, displayed the plan grant and loaded the live model catalog.
+It restored the session after an in-place update. The tester confirmed receiving
+the requested short reply through the sample's streaming UI. A one-word answer
+does not test the timing of multiple deltas. The original format error was not
+traced to a specific header or payload. See [testing](TESTING.md) for coverage.
 
 [RFC 8252 §7.3](https://www.rfc-editor.org/rfc/rfc8252#section-7.3) describes loopback
 on capable platforms. The OSS guide does not explicitly certify this combination on
 Android. A [community question](https://community.openai.com/t/1422874) also highlights
 the uncertainty. The local OSS implementation is an opt-in experiment for eligible hosts.
-Browser policy, process suspension, redirection and provider acceptance on Android are
-unverified. Do not infer platform approval or ship as a validated mobile integration.
+Browser policy and process suspension can vary across devices. A successful account
+test does not establish platform approval or production readiness.
 The reviewed HTTPS route is outside this prototype. No WebView, invented redirect,
 borrowed client, cookie, secret, API key fallback or private endpoint is used.
 

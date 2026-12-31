@@ -11,8 +11,9 @@ Les coordonnées Maven proposées ne sont pas annoncées comme réservées ou pu
 - **Offline demo**, activé au démarrage, produit un écho ou compte les mots sur l’appareil.
   Il ne nécessite ni compte ni accès réseau. Il permet de tester le flux et son annulation.
 - **Experimental** ouvre le navigateur et applique le protocole public pour projets locaux
-  éligibles. La compatibilité du retour OAuth avec Android et l’usage effectif du forfait
-  restent à confirmer. Aucune clé API payante ne prend le relais.
+  éligibles. Sur un OPPO Find X9 Ultra sous Android 17, la connexion, la restauration
+  de session, la liste des modèles et une réponse courte ont fonctionné avec un compte réel.
+  La compatibilité avec les autres appareils reste à vérifier. Aucune clé API ne prend le relais.
 
 La [connexion mobile](https://developers.openai.com/siwc/native-mobile) par lien HTTPS
 vérifié exige un client enregistré. Cette variante n’est pas incluse. Le
@@ -88,6 +89,6 @@ les inscriptions locales après déconnexion. Fermez le client avec `close()`.
 
 Consultez [les tests sur appareil](docs/TESTING.md), [l’architecture](docs/ARCHITECTURE.md),
 [les consignes de contribution](CONTRIBUTING.md) et [la préparation des versions](docs/RELEASE.md).
-Les prochaines étapes sont la confirmation du parcours Android, les essais sur appareil et
+Les prochaines étapes sont la confirmation du parcours Android, les essais sur d’autres appareils et
 la vérification du nom avant diffusion. Le code original est sous [Apache 2.0](LICENSE).
 Les droits liés au service et à la marque restent distincts.

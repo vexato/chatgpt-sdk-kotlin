@@ -51,6 +51,7 @@ Disconnect independently in ChatGPT settings when remote status is uncertain.
 
 ## Release boundary
 
-This preview has no live account validation or independent professional security audit.
+Live account testing covers a single Android device. The preview has not undergone
+an independent professional security audit.
 Hosts must provide adequate privacy notices, handle consent and protect their own UI,
 screenshots, accessibility, saved state and logs. See [reporting](../SECURITY.md).

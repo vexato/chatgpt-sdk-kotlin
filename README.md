@@ -8,8 +8,9 @@ Local builds only. No Maven Central release or reserved coordinates are claimed.
 
 **Start offline.** The sample has two local tools, Echo and Word counter. The separate
 experimental integration implements the [local open-source protocol](https://developers.openai.com/siwc/token-sharing-open-source)
-with browser consent. Its acceptance on Android, live plan access and device behavior remain
-unverified. Do not ship it as a production sign-in method. No API key fallback.
+with browser consent. On one OPPO Find X9 Ultra running Android 17, sign-in, session
+restoration, model discovery and a short live text response worked. This single-device
+test does not establish general Android support or production readiness. No API key fallback.
 
 | Component | Compatibility |
 |---|---|
@@ -114,7 +115,7 @@ OpenAI's [quickstart](https://developers.openai.com/siwc/quickstart) and
 * [Sample and setup](docs/GETTING_STARTED.md) · [Testing and troubleshooting](docs/TESTING.md)
 * [Security model](docs/SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Releases](docs/RELEASE.md)
 * `./gradlew spotlessCheck testDebugUnitTest lintDebug :sdk:dokkaGeneratePublicationHtml`
-* Roadmap: confirm platform eligibility, exercise the browser and Keystore on devices,
+* Roadmap: confirm platform eligibility, test more device and browser combinations,
   validate multi-account recovery, review branding and public ABI, then evaluate an approved
   HTTPS integration. See the [changelog](CHANGELOG.md).
 
