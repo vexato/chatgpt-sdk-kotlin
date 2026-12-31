@@ -62,3 +62,5 @@ afterEvaluate {
         signing { useGpgCmd(); sign(release) }
     }
 }
+
+kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }
