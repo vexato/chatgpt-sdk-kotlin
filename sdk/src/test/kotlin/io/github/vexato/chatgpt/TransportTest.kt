@@ -118,6 +118,17 @@ class TransportTest {
     }
 
     @Test
+    fun sanitizedNetworkDiagnosticIdentifiesStepWithoutUnderlyingMessage() {
+        val error =
+            networkFailure(NetworkStep.CodeExchange, java.net.UnknownHostException("private value"))
+        assertEquals(ErrorKind.NetworkError, error.kind)
+        assertEquals(NetworkStep.CodeExchange, error.networkStep)
+        assertEquals("DNS", error.networkReason)
+        assertNull(error.cause)
+        assertFalse(error.toString().contains("private"))
+    }
+
+    @Test
     fun deadlineIsTyped() = runBlocking {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val timed = Transport(1, api = server.url("/").toString().trimEnd('/'))

@@ -73,6 +73,10 @@ et consentement, créez un seul client avec
 Appelez `auth.restore()`, observez `auth.state` et proposez `auth.accounts()`. Lancez
 `auth.signIn(activity, account)` pour une connexion enregistrée ou omettez `account`
 pour une nouvelle inscription. Vérifiez `session.planEnabled` avant de demander les modèles.
+Dès que « Callback received » apparaît, fermez l’onglet et revenez dans l’activité
+qui a lancé la connexion. Le SDK attend au maximum 60 secondes après le retour local
+avant d’abandonner. Sur certains appareils Android bloque le réseau de l’application
+en arrière-plan. En cas d’échec, relevez uniquement l’étape et la catégorie affichées.
 Affichez [Gérer l’utilisation](https://chatgpt.com/settings/usage) près de la saisie.
 
 La clé Android Keystore protège le stockage local chiffré, exclu des sauvegardes.

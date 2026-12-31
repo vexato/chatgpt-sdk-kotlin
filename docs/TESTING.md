@@ -45,6 +45,18 @@ sample UI behavior. Compiling test APKs does not run them.
    the callback. Test offline logout and check the warning. Confirm disconnection
    separately in ChatGPT settings. Disable USB debugging after testing.
 
+## Optional connectivity check on a test phone
+
+The SDK's separate test APK includes two opt-in checks. They use the actual SDK
+transport to fetch public issuer metadata and signing keys, and expect a client
+error for an intentionally incomplete authorization grant. They use no credentials,
+access no account, and request no inference. Run only on a connected test device
+where that network access is intended.
+
+```sh
+./gradlew :sdk:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.checkProvider=true
+```
+
 ## Common failures
 
 * Build configuration error: check `./gradlew --version`, JAVA_HOME, ANDROID_HOME

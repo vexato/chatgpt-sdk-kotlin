@@ -71,6 +71,28 @@ private class SingleUse(private val body: RequestBody) : RequestBody() {
     override fun isOneShot() = true
 }
 
+internal fun networkFailure(step: NetworkStep, error: IOException): ChatGPTException {
+    val reason =
+        when (error) {
+            is InterruptedIOException -> "Timeout"
+            is java.net.UnknownHostException -> "DNS"
+            is javax.net.ssl.SSLPeerUnverifiedException -> "TLS identity"
+            is javax.net.ssl.SSLHandshakeException -> "TLS handshake"
+            is javax.net.ssl.SSLException -> "TLS"
+            is java.net.NoRouteToHostException -> "No route"
+            is java.net.ConnectException -> "Connect"
+            is java.net.SocketException -> "Socket"
+            is java.net.ProtocolException -> "HTTP protocol"
+            is java.io.EOFException -> "Unexpected EOF"
+            else -> "I/O"
+        }
+    return ChatGPTException(
+        if (error is InterruptedIOException) ErrorKind.TimeoutError else ErrorKind.NetworkError,
+        networkStep = step,
+        networkReason = reason,
+    )
+}
+
 internal class Transport(
     seconds: Long,
     private val auth: String = ORIGIN,
@@ -97,7 +119,7 @@ internal class Transport(
         client.connectionPool.evictAll()
     }
 
-    private suspend fun <T> call(request: Request, parse: (Response) -> T): T =
+    private suspend fun <T> call(step: NetworkStep, request: Request, parse: (Response) -> T): T =
         withContext(Dispatchers.IO) {
             val call = client.newCall(request)
             synchronized(active) {
@@ -126,8 +148,7 @@ internal class Transport(
                 if (closed) throw ChatGPTException(ErrorKind.Closed)
                 when (e) {
                     is ChatGPTException -> throw e
-                    is InterruptedIOException -> throw ChatGPTException(ErrorKind.TimeoutError)
-                    is IOException -> throw ChatGPTException(ErrorKind.NetworkError)
+                    is IOException -> throw networkFailure(step, e)
                     is InterruptedException -> throw CancellationException()
                     else -> malformed()
                 }
@@ -145,12 +166,20 @@ internal class Transport(
                     add("resource", RESOURCE)
                 }
                 .build()
-        return call(Request.Builder().url(auth + TOKEN).post(SingleUse(form)).build()) { it.json() }
+        val step =
+            if (fields["grant_type"] == "refresh_token") NetworkStep.Refresh
+            else NetworkStep.CodeExchange
+        return call(step, Request.Builder().url(auth + TOKEN).post(SingleUse(form)).build()) {
+            it.json()
+        }
     }
 
     private suspend fun endpoint(key: String): String {
         val discovery =
-            call(Request.Builder().url("$auth/.well-known/openid-configuration").build()) {
+            call(
+                NetworkStep.Discovery,
+                Request.Builder().url("$auth/.well-known/openid-configuration").build(),
+            ) {
                 it.json()
             }
         val url = discovery.string(key)?.toHttpUrl() ?: malformed()
@@ -170,7 +199,9 @@ internal class Transport(
     }
 
     suspend fun keys(): JsonObject =
-        call(Request.Builder().url(endpoint("jwks_uri")).build()) { it.json() }
+        call(NetworkStep.SigningKeys, Request.Builder().url(endpoint("jwks_uri")).build()) {
+            it.json()
+        }
 
     suspend fun revoke(clientId: String, refresh: String) {
         val form =
@@ -179,14 +210,18 @@ internal class Transport(
                 .add("token", refresh)
                 .add("token_type_hint", "refresh_token")
                 .build()
-        call(Request.Builder().url(endpoint("revocation_endpoint")).post(SingleUse(form)).build()) {
+        call(
+            NetworkStep.Revocation,
+            Request.Builder().url(endpoint("revocation_endpoint")).post(SingleUse(form)).build(),
+        ) {
             Unit
         }
     }
 
     suspend fun models(access: String): List<ChatGPTModel> =
         call(
-            Request.Builder().url("$api/models").header("Authorization", "Bearer $access").build()
+            NetworkStep.Models,
+            Request.Builder().url("$api/models").header("Authorization", "Bearer $access").build(),
         ) {
             val catalog = it.json()["models"] as? JsonArray ?: malformed()
             catalog.mapNotNull { item ->
@@ -228,7 +263,7 @@ internal class Transport(
                 .header("Accept", "text/event-stream")
                 .post(SingleUse(body))
                 .build()
-        call(request) { response ->
+        call(NetworkStep.Response, request) { response ->
             if (
                 response.header("Content-Type")?.substringBefore(';')?.trim() != "text/event-stream"
             )

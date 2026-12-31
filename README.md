@@ -66,7 +66,10 @@ provide a privacy notice and obtain consent. Replace the demo construction with
 `ChatGPTClient.create(activity.applicationContext, ChatGPTConfig("Your actual app name"))`.
 Call `auth.restore()` once before offering sign-in. Offer `auth.accounts()` as returning
 registrations. Use `auth.signIn(activity, account)` or omit the account to create a new one.
-The app must return from the browser before the deadline. After process death restart
+When the browser confirms callback receipt, close the tab and return to the initiating
+activity within 60 seconds. Orbit waits for that activity to resume before exchanging
+the code, since Android can restrict background networking. On transport errors,
+`networkStep` and `networkReason` identify the operation and a sanitized category. After process death restart
 pending authorization. Check `session.planEnabled` before listing models or generating
 in live mode. A valid identity alone gives no plan access.
 

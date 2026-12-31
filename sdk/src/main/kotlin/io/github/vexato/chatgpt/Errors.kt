@@ -59,6 +59,24 @@ public enum class ErrorKind(public val recovery: Recovery, internal val detail: 
     UnknownError(Recovery.Stop, "Unexpected failure."),
 }
 
+/** Fixed network operation labels, safe to show without request URLs or payloads. */
+public enum class NetworkStep {
+    /** First exchange after the browser returns. */
+    CodeExchange,
+    /** Session renewal. */
+    Refresh,
+    /** Retrieve provider metadata. */
+    Discovery,
+    /** Retrieve the provider's public verification keys. */
+    SigningKeys,
+    /** Revoke the active session. */
+    Revocation,
+    /** Fetch the model picker. */
+    Models,
+    /** Start a text response. */
+    Response,
+}
+
 /** Sanitized SDK failure with optional HTTP metadata and no raw response body. */
 public class ChatGPTException
 internal constructor(
@@ -68,6 +86,10 @@ internal constructor(
     public val status: Int? = null,
     /** Suggested wait in seconds when provided. */
     public val retryAfterSeconds: Long? = null,
+    /** Failing operation for transport errors, if known. */
+    public val networkStep: NetworkStep? = null,
+    /** Fixed diagnostic category without underlying exception text. */
+    public val networkReason: String? = null,
 ) : Exception(kind.detail)
 
 internal fun serviceError(status: Int, code: String?, retry: Long? = null): ChatGPTException {

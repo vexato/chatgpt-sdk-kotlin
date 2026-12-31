@@ -79,7 +79,10 @@ internal class DemoViewModel(application: Application) : AndroidViewModel(applic
                             )
                         }
                     }
-                    report(e.message ?: "Operation failed.")
+                    val diagnostic =
+                        e.networkStep?.let { " [$it · ${e.networkReason}]" }
+                            ?: e.status?.let { " [HTTP $it]" }.orEmpty()
+                    report((e.message ?: "Operation failed.") + diagnostic)
                 } finally {
                     mutable.update { it.copy(work = null) }
                 }
