@@ -7,6 +7,7 @@ import java.security.KeyPairGenerator
 import java.security.Signature
 import java.security.interfaces.RSAPublicKey
 import java.util.Base64
+import kotlinx.coroutines.*
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -14,6 +15,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.mockwebserver.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.junit.Test
@@ -240,6 +243,50 @@ class OidcTest {
         assertInvalidSession { verifyIdentity(withNonce, jwks, clientId, nonce = "", now = now) }
         assertInvalidSession {
             verifyIdentity(withoutNonce, jwks, clientId, nonce = "expected", now = now)
+        }
+    }
+
+    @Test
+    fun completeLocalExchangeWithSignedIdentity() = runBlocking {
+        val server = MockWebServer()
+        val base = server.url("/").toString().trimEnd('/')
+        val session =
+            Sessions(ChatGPTConfig("Orbit Sample"), Memory(), Transport(4, base, base)) { now }
+        try {
+            var redirect = ""
+            val result =
+                session.authorize(null) { url ->
+                    val request = url.toHttpUrl()
+                    redirect = request.queryParameter("redirect_uri")!!
+                    val jwt =
+                        signJwt(
+                            defaultHeader("key-1"),
+                            defaultPayload(nonce = request.queryParameter("nonce")),
+                            primaryKey,
+                        )
+                    server.enqueue(
+                        MockResponse()
+                            .setBody(
+                                """{"access_token":"local","refresh_token":"rotation","expires_in":3600,"token_type":"Bearer","id_token":"$jwt","scope":"openid resource.invoke chatgpt.tokens.use.direct offline_access"}"""
+                            )
+                    )
+                    server.enqueue(
+                        MockResponse().setBody("""{"issuer":"$base","jwks_uri":"$base/keys"}""")
+                    )
+                    server.enqueue(
+                        MockResponse().setBody(buildJwks(jwk(primaryKey, "key-1")).toString())
+                    )
+                    launch(Dispatchers.IO) { callback(redirect, request.queryParameter("state")!!) }
+                }
+            assertEquals(true, result.planEnabled)
+            assertEquals("local", session.access())
+            val form = java.net.URLDecoder.decode(server.takeRequest().body.readUtf8(), "UTF-8")
+            assertEquals(true, form.contains("redirect_uri=$redirect"))
+            assertEquals(true, form.contains("client_id=client-123"))
+            assertEquals(true, form.contains("code_verifier="))
+        } finally {
+            session.close()
+            server.shutdown()
         }
     }
 
