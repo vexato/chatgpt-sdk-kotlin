@@ -136,6 +136,7 @@ internal class OAuth(
         launch: suspend (String) -> Unit,
         save: (Records) -> Unit,
         requestConsent: Boolean,
+        awaitReturn: suspend () -> Unit,
     ): Records {
         val attempt = Attempt()
         val (redirect, grant) =
@@ -160,6 +161,8 @@ internal class OAuth(
             selected ?: Registration(grant.clientId, "Connection ${data.registrations.size + 1}")
         // Preserve the issued ID even when a short-lived authorization code expires.
         if (selected == null) save(data.update(registration))
+        withTimeoutOrNull(60_000L) { awaitReturn() }
+            ?: throw ChatGPTException(ErrorKind.AuthenticationCancelled)
         val response =
             http.exchange(
                 mapOf(

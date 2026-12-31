@@ -155,18 +155,20 @@ internal class Sessions(
         activity: WeakReference<Activity>,
         requestConsent: Boolean,
     ) =
-        authorize(account, requestConsent) { url ->
-            withContext(Dispatchers.Main.immediate) {
-                val host =
-                    activity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
-                        ?: throw ChatGPTException(ErrorKind.AuthenticationCancelled)
-                try {
-                    CustomTabsIntent.Builder()
-                        .setShowTitle(true)
-                        .build()
-                        .launchUrl(host, Uri.parse(url))
-                } catch (_: android.content.ActivityNotFoundException) {
-                    throw ChatGPTException(ErrorKind.UnsupportedFeature)
+        BrowserReturn.observe(activity) { browser ->
+            authorize(account, requestConsent, browser::awaitResume) { url ->
+                withContext(Dispatchers.Main.immediate) {
+                    val host =
+                        activity.get()?.takeUnless { it.isFinishing || it.isDestroyed }
+                            ?: throw ChatGPTException(ErrorKind.AuthenticationCancelled)
+                    try {
+                        CustomTabsIntent.Builder()
+                            .setShowTitle(true)
+                            .build()
+                            .launchUrl(host, Uri.parse(url))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        throw ChatGPTException(ErrorKind.UnsupportedFeature)
+                    }
                 }
             }
         }
@@ -174,6 +176,7 @@ internal class Sessions(
     internal suspend fun authorize(
         account: Account?,
         requestConsent: Boolean = false,
+        awaitReturn: suspend () -> Unit = {},
         launch: suspend (String) -> Unit,
     ): Session = locked {
         val data = load()
@@ -183,7 +186,7 @@ internal class Sessions(
                 data.registrations.singleOrNull { it.id == a.id }
                     ?: throw ChatGPTException(ErrorKind.InvalidSession)
             }
-        val result = oauth.authorize(data, selected, launch, ::save, requestConsent)
+        val result = oauth.authorize(data, selected, launch, ::save, requestConsent, awaitReturn)
         save(result)
         publish(result.session()) ?: throw ChatGPTException(ErrorKind.InvalidSession)
     }

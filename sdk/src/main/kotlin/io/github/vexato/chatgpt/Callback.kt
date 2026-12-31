@@ -103,7 +103,7 @@ internal class Callback : Closeable {
                 client,
                 200,
                 "OK",
-                "Callback received. Return to the app to check sign-in.",
+                "Callback received. Close this tab and return to the app now to finish signing in.",
             )
             grant
         } catch (e: ChatGPTException) {

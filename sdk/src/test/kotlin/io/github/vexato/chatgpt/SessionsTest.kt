@@ -210,6 +210,37 @@ class SessionsTest {
     }
 
     @Test
+    fun waitsForForegroundBeforeConsumingBrowserCode() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"invalid_grant"}"""))
+        val waiting = CompletableDeferred<Unit>()
+        val resumed = CompletableDeferred<Unit>()
+        val attempt = async {
+            failure {
+                sessions.authorize(
+                    null,
+                    awaitReturn = {
+                        waiting.complete(Unit)
+                        resumed.await()
+                    },
+                ) { url ->
+                    val auth = url.toHttpUrl()
+                    launch(Dispatchers.IO) {
+                        callback(
+                            auth.queryParameter("redirect_uri")!!,
+                            auth.queryParameter("state")!!,
+                        )
+                    }
+                }
+            }
+        }
+        withTimeout(4000) { waiting.await() }
+        assertEquals(0, server.requestCount)
+        resumed.complete(Unit)
+        assertEquals(ErrorKind.SessionExpired, attempt.await().kind)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
     fun failedExchangeRetainsIssuedIdAndNeverCreatesSession() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"invalid_grant"}"""))
         coroutineScope {

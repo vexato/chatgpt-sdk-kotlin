@@ -38,6 +38,8 @@ sequenceDiagram
     OpenAI-->>Browser: Redirect with code or OAuth error
     Browser-->>SDK: GET /auth/callback
     SDK->>SDK: Check request, state, error and client binding
+    Browser-->>User: Close this tab and return to the app
+    App->>SDK: Initiating activity resumes
     SDK->>OpenAI: Exchange code with verifier and exact redirect
     OpenAI-->>SDK: Identity and granted scopes
     SDK->>OpenAI: Discover issuer and signing keys
