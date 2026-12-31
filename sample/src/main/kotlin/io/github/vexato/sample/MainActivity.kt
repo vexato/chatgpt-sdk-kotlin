@@ -1,7 +1,6 @@
 package io.github.vexato.sample
 
 import android.content.Intent
-import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.vexato.chatgpt.ChatGPTClient
 
@@ -34,9 +34,7 @@ class MainActivity : ComponentActivity() {
                 val screen by vm.state.collectAsStateWithLifecycle()
                 Orbit(screen, vm, { vm.signIn(this@MainActivity) }) {
                     try {
-                        startActivity(
-                            Intent(Intent.ACTION_VIEW, Uri.parse(ChatGPTClient.USAGE_URL))
-                        )
+                        startActivity(Intent(Intent.ACTION_VIEW, ChatGPTClient.USAGE_URL.toUri()))
                     } catch (_: android.content.ActivityNotFoundException) {
                         vm.report("No browser available.")
                     }
@@ -154,7 +152,7 @@ private fun Orbit(s: Screen, vm: DemoViewModel, connect: () -> Unit, usage: () -
                                 s.session == null ->
                                     "Android loopback support is unverified. Connect only an eligible account."
                                 !s.session.planEnabled ->
-                                    "Plan access was not granted. Sign out to authorize again."
+                                    "Plan access was not granted. Sign out and select Review permissions to authorize again."
                                 else ->
                                     "Prompts go to OpenAI and can use your allowance or credits."
                             }
@@ -180,6 +178,19 @@ private fun Orbit(s: Screen, vm: DemoViewModel, connect: () -> Unit, usage: () -
                         ) {
                             vm.selectAccount(s.accounts.getOrNull(it))
                         }
+                    if (s.live && s.selected != null && idle) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(
+                                s.consent,
+                                vm::consent,
+                                Modifier.semantics { contentDescription = "Review permissions" },
+                            )
+                            Text("Ask to review permissions again")
+                        }
+                    }
+                    if (s.live && s.message != null && idle && s.accounts.isNotEmpty()) {
+                        TextButton(vm::signOut) { Text("Sign out saved session") }
+                    }
                     if (s.work == Work.Login) OutlinedButton(vm::cancel) { Text("Cancel sign-in") }
                     else
                         Button(connect, Modifier.fillMaxWidth(), enabled = idle) {

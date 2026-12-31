@@ -2,6 +2,7 @@ package io.github.vexato.sample
 
 import android.app.Activity
 import android.app.Application
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.vexato.chatgpt.*
@@ -30,6 +31,7 @@ internal data class Screen(
     val message: String? = null,
     val work: Work? = null,
     val welcome: Boolean = false,
+    val consent: Boolean = false,
 )
 
 internal class DemoViewModel(application: Application) : AndroidViewModel(application) {
@@ -89,7 +91,11 @@ internal class DemoViewModel(application: Application) : AndroidViewModel(applic
         run(Work.Login) {
             val session =
                 try {
-                    client.auth.signIn(host.get() ?: return@run, state.value.selected)
+                    client.auth.signIn(
+                        host.get() ?: return@run,
+                        state.value.selected,
+                        state.value.consent,
+                    )
                 } catch (e: ChatGPTException) {
                     if (state.value.live) {
                         val accounts = client.auth.accounts()
@@ -114,7 +120,7 @@ internal class DemoViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun dismissWelcome() {
-        notices.edit().putBoolean("plan-welcome", true).apply()
+        notices.edit { putBoolean("plan-welcome", true) }
         mutable.update { it.copy(welcome = false) }
     }
 
@@ -132,7 +138,9 @@ internal class DemoViewModel(application: Application) : AndroidViewModel(applic
 
     fun reload() = run(Work.Models) { loadModels() }
 
-    fun selectAccount(item: Account?) = mutable.update { it.copy(selected = item) }
+    fun selectAccount(item: Account?) = mutable.update { it.copy(selected = item, consent = false) }
+
+    fun consent(enabled: Boolean) = mutable.update { it.copy(consent = enabled) }
 
     fun selectModel(item: ChatGPTModel) = mutable.update { it.copy(model = item) }
 

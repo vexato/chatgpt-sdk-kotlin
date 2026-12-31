@@ -11,6 +11,7 @@ android {
         applicationId = "io.github.vexato.sample"
         minSdk = 26
         targetSdk = 36
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         versionCode = 1
         versionName = "0.1.0-SNAPSHOT"
     }
@@ -27,6 +28,10 @@ dependencies {
     implementation(libs.viewmodel)
     implementation(libs.runtime)
     implementation(libs.material)
+    androidTestImplementation(platform(libs.bom))
+    androidTestImplementation(libs.uiTest)
+    androidTestImplementation(libs.androidJunit)
+    androidTestImplementation(libs.runner)
 }
 
 kotlin { compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) }

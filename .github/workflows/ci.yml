@@ -75,6 +75,6 @@ jobs:
             lintDebug \
             assembleDebug \
             :sdk:assembleRelease \
-            :sdk:assembleDebugAndroidTest \
+            :sdk:assembleDebugAndroidTest :sample:assembleDebugAndroidTest \
             :sdk:dokkaGeneratePublicationHtml \
             :sdk:publishToMavenLocal
